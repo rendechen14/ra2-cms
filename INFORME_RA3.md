@@ -102,3 +102,206 @@
 4. **Verificación tras la restauración:**  
    * Tras la importación del volcado SQL y la descompresión de `wp-content`, la entrada eliminada reapareció inmediatamente en `./wp post list`.
    * El plugin `flamingo` volvió a figurar en estado activo en `./wp plugin list` junto con todos los mensajes entrantes registrados previamente, acreditando el éxito total de la restauración.
+
+---
+
+## 4. Sección 4: Importación y Exportación en Múltiples Formatos (Práctica 3)
+
+### 4.1. Análisis y Justificación Técnica de Formatos
+
+En la administración de plataformas web y sistemas de gestión de contenidos (CMS), la transferencia de información requiere seleccionar el formato de serialización idóneo en función del objetivo operativo y la capa del stack involucrada.
+
+| Formato | Qué información transporta | Caso de uso principal | Ventajas operativas | Inconvenientes / Riesgos |
+|---|---|---|---|---|
+| **WXR** *(WordPress eXtended RSS)* | Entradas, páginas, taxonomías (categorías/etiquetas), metadatos, comentarios, menús y autores. | Mover contenidos editoriales entre distintas instalaciones de WordPress. | Dialecto XML semántico nativo; resuelve automáticamente colisiones de claves primarias e IDs locales asignando nuevos IDs e integrando o creando autores de forma transparente. | Acoplado al ecosistema WordPress; no transporta la configuración global del sistema (`wp_options`), contraseñas ni archivos físicos adjuntos (solo sus URLs/metadatos). |
+| **CSV** *(Comma-Separated Values)* | Tablas planas bidimensionales (filas y columnas separadas por comas). | Altas masivas de usuarios, exportación de catálogos y análisis en hojas de cálculo externas. | Formato ligero, estándar y legible por humanos; integrable directamente con herramientas ofimáticas (LibreOffice Calc, Excel) y scripts de automatización. | Carente de jerarquía o relaciones complejas; no apto para contenidos ricos estructurados en bloques, árboles de taxonomías ni metadatos anidados. |
+| **JSON** *(JavaScript Object Notation)* | Estructuras de datos jerárquicas clave-valor serializadas. | Comunicación e interoperabilidad entre aplicaciones externas, frontend desacoplado (*Headless CMS*) o aplicaciones móviles mediante la **API REST**. | Estándar universal web, ligero y procesable de forma nativa por clientes JavaScript, Python o microservicios; acceso granular sin necesidad de autenticación para contenidos públicos. | Requiere que el servidor tenga activos los endpoints de la API REST y reglas de reescritura (*permalinks*); expone metadatos si no se restringen adecuadamente. |
+| **SQL** *(Structured Query Language)* | Esquema relacional DDL y datos en sentencias DML (`INSERT INTO`) de la base de datos MariaDB. | Copias de seguridad completas de contingencia, migraciones completas de servidor o duplicación de base de datos. | Fidelidad absoluta del estado interno de la base de datos; incluye todas las tablas, usuarios, opciones del CMS y relaciones relacionales íntegras. | Alto riesgo de seguridad por contener credenciales (`wp_users`); dependiente del motor de base de datos; incompatible para migrar contenidos aislados sin sobreescribir la configuración del sitio de destino. |
+
+---
+
+### 4.2. Exportación e Importación de Contenidos Editoriales (WXR)
+
+1. **Creación del directorio de almacenamiento seguro:**
+   Se generó el directorio `exportaciones/` en la raíz del proyecto. Este directorio se encuentra explícitamente añadido a `.gitignore` para salvaguardar la privacidad de los datos exportados:
+   ```bash
+   mkdir -p exportaciones
+   ```
+
+2. **Generación del volcado WXR completo vía WP-CLI:**
+   Se procedió a exportar la totalidad de los contenidos editoriales y metadatos del sitio volcando la salida estándar a un fichero fechado:
+   ```bash
+   ./wp export --stdout > exportaciones/sitio_$(date +%Y%m%d).xml
+   ```
+
+3. **Inspección y desglose del contenido XML exportado:**
+   * **Recuento total de elementos `<item>` exportados:**
+     ```bash
+     grep -c '<item>' exportaciones/sitio_*.xml
+     ```
+     *Resultado obtenido:* **20 elementos**.
+   * **Distribución de tipos de contenido (`<wp:post_type>`):**
+     ```bash
+     grep -o '<wp:post_type>.*</wp:post_type>' exportaciones/sitio_*.xml | sort | uniq -c
+     ```
+     *Resultado obtenido:*
+     ```text
+     7 <wp:post_type>flamingo_contact</wp:post_type>
+     6 <wp:post_type>page</wp:post_type>
+     4 <wp:post_type>post</wp:post_type>
+     1 <wp:post_type>wp_global_styles</wp:post_type>
+     1 <wp:post_type>wp_navigation</wp:post_type>
+     1 <wp:post_type>wpcf7_contact_form</wp:post_type>
+     ```
+     *Análisis:* El volcado demuestra cómo el formato WXR aglutina tanto los artículos (`post`) y páginas institucionales (`page`) como los registros persistidos de formularios de Contact Form 7 a través del plugin Flamingo (`flamingo_contact`) y las definiciones de navegación y estilos del tema.
+
+4. **Instalación del módulo oficial de importación:**
+   Se descargó y activó el plugin oficial de WordPress para la ingesta de volcados WXR:
+   ```bash
+   ./wp plugin install wordpress-importer --activate
+   ```
+
+5. **Importación del paquete de contenidos del ciclo (`contenidos_asir.xml`):**
+   Se ubicó el fichero en el directorio montado de solo lectura `./datos` (mapeado en `/datos` dentro del contenedor `wpcli`) y se ejecutó la orden indicando la creación automática de autores no existentes:
+   ```bash
+   ./wp import /datos/contenidos_asir.xml --authors=create
+   ```
+   *Salida del proceso:*
+   * Se procesaron con éxito los 8 elementos del fichero (`Processing post #101` a `#108`), finalizando con la directiva:
+     `Success: Finished importing from '/datos/contenidos_asir.xml' file.`
+
+6. **Verificación tras la importación WXR:**
+   * **Comprobación de entradas y páginas incorporadas:**
+     ```bash
+     ./wp post list --post_type=post,page --fields=ID,post_type,post_title,post_author
+     ```
+     Se confirmaron las 6 nuevas entradas y las 2 nuevas páginas institucionales: *«Horario del ciclo»* (ID 107) y *«Normas del aula técnica»* (ID 108).
+   * **Comprobación de taxonomías y categorías actualizadas:**
+     ```bash
+     ./wp term list category --fields=name,count
+     ```
+     *Resultado:*
+     ```text
+     name           count
+     Eventos        3
+     Noticias       3
+     Novedades      1
+     Prácticas      1
+     Sin categoría  1
+     Tutoriales     2
+     ```
+
+---
+
+### 4.3. Importación Masiva de Usuarios desde CSV
+
+1. **Estructura del archivo de datos (`datos/usuarios.csv`):**
+   Al consultar las primeras líneas del archivo se verifica la cabecera con los atributos requeridos por la especificación de WP-CLI:
+   ```csv
+   user_login,user_email,display_name,first_name,last_name,role
+   coord.web,coord.web@example.com,Coordinación web,Laura,Ferrer,editor
+   profe.redes,profe.redes@example.com,Profe de Redes,Vicent,Llorca,author
+   ...
+   ```
+   *Nota de seguridad:* Por directiva de seguridad defensiva, el CSV **no incluye contraseñas**. WordPress se encarga de autogenerar contraseñas criptográficas aleatorias para las nuevas altas, evitando la filtración de credenciales en ficheros de texto plano.
+
+2. **Ejecución de la importación masiva:**
+   ```bash
+   ./wp user import-csv /datos/usuarios.csv
+   ```
+   *Comportamiento observado:*
+   * **Actualización (*Updated*):** Los usuarios preexistentes (`coord.web`, `profe.redes`, `alumna.fct`, `familia.garcia`, `profe.so`) no se duplicaron; el comando actualizó sus metadatos (nombre, apellidos y nombre público) manteniendo sus identificadores y contraseñas.
+   * **Creación (*Created*):** Se dieron de alta las nuevas identidades del centro: `profe.bd` (Autor), `alumno.fct` (Colaborador) y `exalumno.2025` (Suscriptor).
+
+3. **Censo resultante del sistema:**
+   ```bash
+   ./wp user list --fields=ID,user_login,display_name,roles
+   ```
+   El censo final del CMS cuenta con los usuarios activos del ciclo distribuidos en sus respectivos roles de privilegios mínimos (`administrator`, `editor`, `author`, `contributor`, `subscriber`, `revisor`).
+
+---
+
+### 4.4. Exportación Desacoplada: Formatos CSV, JSON y Consumo de la API REST
+
+1. **Exportación selectiva mediante WP-CLI:**
+   Aprovechando la versatilidad del parámetro `--format` de WP-CLI, se generaron dos vistas especializadas para distintos departamentos:
+   * **Listado de entradas en CSV (para inventario o tratamiento en hoja de cálculo):**
+     ```bash
+     ./wp post list --post_type=post --fields=ID,post_title,post_date,post_status --format=csv > exportaciones/entradas.csv
+     ```
+   * **Listado de usuarios en JSON (para interoperabilidad o sincronización de identidades):**
+     ```bash
+     ./wp user list --fields=user_login,user_email,roles --format=json > exportaciones/usuarios.json
+     ```
+   Ambos ficheros se comprobaron mediante `cat` y `python3 -m json.tool`, confirmando la correcta sintaxis y codificación UTF-8.
+
+2. **Consumo de datos públicos mediante la API REST de WordPress:**
+   Se realizaron peticiones HTTP directamente contra el servidor web local en el puerto `8080`:
+   * **Consulta de las 3 últimas publicaciones públicas:**
+     ```bash
+     curl -s "http://localhost:8080/wp-json/wp/v2/posts?per_page=3&_fields=id,title,link" | python3 -m json.tool
+     ```
+     *Respuesta recibida:* Devuelve un vector JSON con el `id`, el `title` renderizado y el `link` permanente de cada publicación, permitiendo a clientes desacoplados o aplicaciones móviles renderizar el catálogo sin necesidad de credenciales.
+   * **Consulta de usuarios expuestos en la API:**
+     ```bash
+     curl -s "http://localhost:8080/wp-json/wp/v2/users?_fields=id,name" | python3 -m json.tool
+     ```
+     *Respuesta recibida:*
+     ```json
+     [
+         { "id": 2, "name": "Coordinación web" },
+         { "id": 1, "name": "Director Tecnico" },
+         { "id": 3, "name": "Profe de Redes" },
+         { "id": 7, "name": "Profe de Sistemas" }
+     ]
+     ```
+   * **Análisis de Privacidad por Diseño:**  
+     La API REST **únicamente expone a aquellos usuarios que han firmado al menos una publicación visible en el sitio**. Los suscriptores (`familia.garcia`, `exalumno.2025`), colaboradores sin entradas publicadas (`alumna.fct`, `alumno.fct`) o el rol revisor permanecen completamente invisibles en este endpoint. Esta política de diseño protege al CMS frente a ataques de recolección y enumeración indiscriminada de identidades (*user enumeration*).
+
+---
+
+### 4.5. Exportación a Bajo Nivel (SQL) y Riesgos de Seguridad en Credenciales
+
+1. **Extracción selectiva de la tabla `wp_users`:**
+   Se ejecutó un volcado exclusivo de la tabla de usuarios utilizando la utilidad oficial del contenedor de MariaDB:
+   ```bash
+   docker compose exec -T db sh -c 'mariadb-dump --no-tablespaces -u"$WP_DB_USER" -p"$WP_DB_PASSWORD" "$WP_DB_NAME" wp_users' > exportaciones/wp_users.sql
+   ```
+
+2. **Auditoría de las contraseñas almacenadas (`user_pass`):**
+   Al auditar el volcado SQL con expresiones regulares, se examinaron los valores almacenados en la columna de contraseñas:
+   ```bash
+   grep -o "'\$wp\$[^']*'" exportaciones/wp_users.sql | head -3
+   ```
+   *Patrón observado:* Cadenas iniciadas por `$wp$2y$10$...` o `$2y$10$...`.
+   * **Algoritmo criptográfico utilizado:** WordPress utiliza la función hash adaptativa **bcrypt** (`2y`), acompañada de un factor de coste computacional de 10 (`$10$`) y un *salt* (salting) aleatorio único embebido en cada registro.
+   * **Evaluación de riesgos y vectores de ataque:**  
+     Las contraseñas no se almacenan en texto reversible, lo que impide su descifrado directo. Sin embargo, si un atacante consigue acceso al fichero `wp_users.sql`, puede transferirlo a un equipo de cálculo de alta potencia y ejecutar ataques offline de **fuerza bruta** o mediante **diccionarios / reglas** (usando herramientas como Hashcat o John the Ripper). Al tratarse de un ataque offline, el atacante no está sujeto a los mecanismos de bloqueo de peticiones de Nginx, límites de tasa (*rate limiting*) ni auditorías de inicio de sesión de Simple History.
+   * **Justificación técnica de exclusión en Git:**  
+     Esta auditoría justifica taxativamente por qué los directorios `exportaciones/` y `backups/` se encuentran incluidos en `.gitignore`. La subida accidental de un volcado SQL a un repositorio Git (especialmente en plataformas colaborativas como GitHub) supondría una fuga crítica de datos de credenciales e identidades.
+
+---
+
+### 4.6. Trabajo Cooperativo e Intercambio de Contenidos entre Pares
+
+1. **Creación de la entrada comparativa en la categoría *Prácticas*:**
+   Se redactó y publicó mediante WP-CLI una entrada firmada por el administrador en la categoría *Prácticas* (ID de taxonomía 7), resumiendo el alcance técnico de cada formato:
+   * **WXR:** Migración nativa de contenidos editoriales entre plataformas WordPress preservando taxonomías y autorías sin interferir en esquemas relacionales.
+   * **CSV:** Estructura bidimensional en texto plano idónea para cargas masivas de datos tabulares (usuarios o catálogos) y manipulación en hojas de cálculo.
+   * **JSON:** Serialización estructurada para el intercambio e integración con aplicaciones externas y frontend desacoplado mediante la API REST.
+   * **SQL:** Imagen exacta a bajo nivel del motor relacional MariaDB para planes de recuperación ante desastres y copias de seguridad de infraestructura.
+   * **Criterio de decisión:** Emplear WXR para contenidos, CSV para censos de usuarios, JSON para integración y SQL para backups del stack.
+
+2. **Exportación selectiva de la categoría *Prácticas*:**
+   Se generó el paquete WXR individualizado conteniendo únicamente los artículos de dicha categoría:
+   ```bash
+   ./wp export --post_type=post --category=practicas --stdout > exportaciones/practicas_export.xml
+   ```
+
+3. **Recepción e importación colaborativa del contenido de la pareja:**
+   Se simuló el intercambio cooperativo ingestando el archivo WXR proporcionado por la pareja (`datos/entrada_pareja.xml`):
+   ```bash
+   ./wp import /datos/entrada_pareja.xml --authors=create
+   ```
+   *Verificación final:*
+   Al ejecutar `./wp post list --category=practicas --fields=ID,post_title,post_author,post_date`, el CMS muestra tanto la entrada propia redactada por `iaw_admin` / `rchen` como la entrada incorporada de la pareja (*«Visión de formatos y exportaciones en entornos CMS»*) asociada a su propio usuario (`pareja.asir`). Esto valida la interoperabilidad del protocolo de importación WXR, que integra contenidos de autores externos sin solapar claves primarias ni corromper la taxonomía local.
