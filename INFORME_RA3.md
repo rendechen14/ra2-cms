@@ -305,3 +305,175 @@ En la administración de plataformas web y sistemas de gestión de contenidos (C
    ```
    *Verificación final:*
    Al ejecutar `./wp post list --category=practicas --fields=ID,post_title,post_author,post_date`, el CMS muestra tanto la entrada propia redactada por `iaw_admin` / `rchen` como la entrada incorporada de la pareja (*«Visión de formatos y exportaciones en entornos CMS»*) asociada a su propio usuario (`pareja.asir`). Esto valida la interoperabilidad del protocolo de importación WXR, que integra contenidos de autores externos sin solapar claves primarias ni corromper la taxonomía local.
+
+---
+
+## 5. Sección 5: Plantillas, Temas Hijos y Personalización del Sitio (Práctica 4)
+
+### 5.1. Anatomía de un Tema de Bloques: Conceptos Clave
+
+En los temas modernos basados en bloques (*Full Site Editing* o FSE), la separación entre estructura, diseño y contenido se desglosa en cinco componentes diferenciados:
+
+| Componente | Qué representa | Ejemplo en el sistema |
+|---|---|---|
+| **Tema (*Theme*)** | El diseño global, configuración y conjunto completo de plantillas y estilos del sitio. | `Twenty Twenty-Five` (tema padre) e `iaw-hijo` (tema hijo). |
+| **Plantilla (*Template*)** | Estructura visual que determina cómo se renderiza un tipo de contenido específico. | `single.html` (entradas individuales), `page.html` (páginas), `archive.html` (archivos), `404.html`. |
+| **Parte de plantilla (*Template Part*)** | Bloque modular reutilizable dentro de una o más plantillas. | `header` (cabecera), `footer` (pie de página). |
+| **Patrón (*Pattern*)** | Grupo prediseñado de bloques que se inserta como conjunto y puede editarse libremente. | Llamadas a la acción, rejillas de autores, bloques destacados. |
+| **Estilos globales (*Global Styles*)** | Paleta cromática, escala tipográfica y espaciados definidos de forma declarativa. | Reglas de color, tipografía y diseño declaradas en `theme.json`. |
+
+---
+
+### 5.2. Creación del Tema Hijo `iaw-hijo` y Configuración Declarativa de Estilos
+
+1. **Scaffold del tema hijo:**  
+   Se generó y activó la estructura del tema hijo derivado de Twenty Twenty-Five mediante WP-CLI:
+   ```bash
+   ./wp scaffold child-theme iaw-hijo --parent_theme=twentytwentyfive --theme_name="IAW Hijo" --activate
+   ```
+   *Ficheros generados:*
+   * `style.css`: Cabecera declarativa indicando `Template: twentytwentyfive`, vinculando la jerarquía de herencia con el tema padre.
+   * `functions.php`: Preparado para extensiones o encolado de recursos específicos.
+
+2. **Personalización declarativa mediante `theme.json`:**  
+   Se creó el fichero de configuración de estilos en `temas/iaw-hijo/theme.json` y se copió al volumen del contenedor en `/var/www/html/wp-content/themes/iaw-hijo/theme.json`:
+   ```json
+   {
+     "$schema": "https://schemas.wp.org/trunk/theme.json",
+     "version": 3,
+     "styles": {
+       "color": {
+         "background": "#F4F7FA",
+         "text": "#21295C"
+       },
+       "elements": {
+         "link": {
+           "color": { "text": "#065A82" },
+           ":hover": { "color": { "text": "#1C7293" } }
+         },
+         "heading": {
+           "color": { "text": "#21295C" }
+         }
+       }
+     }
+   }
+   ```
+   *Resultado visual:* El tema hijo hereda todas las plantillas y patrones del tema padre, sobreescribiendo limpiamente la paleta hacia un fondo gris claro institucional (`#F4F7FA`), tipografía y encabezados en azul marino (`#21295C`) y enlaces en azul contraste (`#065A82` / `#1C7293`).
+
+---
+
+### 5.3. Personalización de Plantillas y Partes Modulares
+
+1. **Plantilla de Entradas individuales (`single`):**  
+   Se incorporaron dinámicamente bajo el título de la publicación los bloques:
+   * **Autor de la entrada (`core/post-author`):** Muestra el nombre y avatar del redactor.
+   * **Categorías de la entrada (`core/post-terms`):** Expone las taxonomías asociadas para facilitar la navegación temática.
+2. **Parte de plantilla Pie (`footer`):**  
+   Se modificó el pie común para reflejar la identidad académica del ciclo:
+   * Texto institucional: `Ciclo ASIR · Implantación de Aplicaciones Web (2026)`.
+   * Bloque de iconos sociales con el icono oficial de sindicación enlazando al canal nativo `/feed/`.
+   * *Alcance observado:* Al tratarse de una parte de plantilla (`wp_template_part`), la modificación se propaga automáticamente a todas las plantillas del sitio (`index`, `single`, `page`, etc.).
+
+---
+
+### 5.4. Creación y Asignación de Plantilla Personalizada
+
+1. **Creación de la plantilla «Página informativa»:**  
+   Se definió una plantilla específica orientada a documentos estáticos de lectura limpia:
+   * Elementos incluidos: Cabecera común (`header`), bloque Título de la página, bloque Contenido a ancho amplio (`alignwide`) y Pie común (`footer`).
+   * Elementos excluidos: Se eliminaron la barra lateral y la sección de comentarios para evitar distracciones.
+2. **Asignación a la página institucional «Horario del ciclo»:**  
+   Se vinculó la página importada previamente (ID 107) con el identificador de plantilla `wp-custom-template-pagina-informativa`. Al consultar la página en el navegador, adopta el nuevo diseño despejado, manteniendo las demás páginas del sitio intactas con su plantilla estándar.
+
+---
+
+### 5.5. Auditoría de Persistencia: Base de Datos frente a Ficheros
+
+Una de las diferencias fundamentales del editor de bloques frente a temas clásicos es el destino físico de las personalizaciones:
+
+```bash
+./wp post list --post_type=wp_template,wp_template_part --fields=ID,post_name,post_type,post_modified
+```
+
+*Salida obtenida:*
+```text
+ID   post_name                              post_type          post_modified
+116  single                                 wp_template        2026-11-25 13:43:57
+117  footer                                 wp_template_part   2026-11-25 13:43:57
+118  wp-custom-template-pagina-informativa  wp_template        2026-11-25 13:43:57
+```
+
+* **Comprobación en el sistema de archivos:**
+  ```bash
+  docker compose exec wordpress ls wp-content/themes/iaw-hijo
+  ```
+  *Resultado:* En el disco **únicamente continúan existiendo `style.css`, `functions.php` y `theme.json`**.
+* **Conclusiones arquitectónicas:**
+  1. *Inmutabilidad del código:* Las modificaciones realizadas a través del editor visual de WordPress **se persisten como registros en la tabla relacional `wp_posts`** con los tipos personalizados `wp_template` y `wp_template_part`, asociados a la taxonomía `wp_theme`.
+  2. *Estrategia de copia de seguridad:* Para salvaguardar el diseño y personalización de las plantillas de un sitio FSE, es imprescindible contar con un volcado SQL de la base de datos (como el implementado en la Práctica 2 con `backup.sh`).
+  3. *Mecanismo de reversión (*Reset*):* Si se restablece una plantilla desde el editor, WordPress simplemente elimina el registro correspondiente de la base de datos y vuelve a leer la plantilla HTML original suministrada por el tema padre en disco.
+
+---
+
+## 6. Sección 6: Sindicación de Contenidos: Canales RSS y Atom (Práctica 4)
+
+### 6.1. Comparativa Técnica entre los Estándares RSS 2.0 y Atom 1.0
+
+A continuación se detalla la comparativa entre los dos principales estándares de sindicación web, contrastada con ejemplos extraídos de los canales reales generados por el sitio:
+
+| Criterio técnico | RSS 2.0 | Atom 1.0 | Ejemplo real observado en el servidor |
+|---|---|---|---|
+| **Elemento raíz** | `<rss version="2.0">`<br>`  <channel>` | `<feed xmlns="http://www.w3.org/2005/Atom">` | `/feed/` arranca con `<rss version="2.0">`<br>`/feed/atom/` arranca con `<feed ...>` |
+| **Elemento por publicación** | `<item>` | `<entry>` | `<item>` encierra cada noticia en RSS;<br>`<entry>` estructura cada publicación en Atom. |
+| **Formato de fecha** | `<pubDate>` en formato **RFC 822** | `<updated>` y `<published>` en formato **ISO 8601** | **RSS:** `<pubDate>Tue, 24 Nov 2026 15:14:42 +0000</pubDate>`<br>**Atom:** `<updated>2026-11-24T15:14:42Z</updated>` |
+| **Identificador unívoco** | `<guid>` (opcional / permalink) | `<id>` (estrictamente obligatorio) | **RSS:** `<guid isPermaLink="false">http://localhost:8080/?p=112</guid>`<br>**Atom:** `<id>http://localhost:8080/?p=112</id>` |
+| **Organismo rector** | Especificación original de Harvard / Berkman Center | Estándar formal **RFC 4287** de la IETF | RSS 2.0 es histórico y ampliamente compatible; Atom 1.0 es el estándar normativo de ingeniería de Internet. |
+
+---
+
+### 6.2. Inspección y Comprobación de Canales Autogenerados
+
+WordPress genera automáticamente canales sindicados granulares según el contexto de consulta:
+
+* **Canal global RSS 2.0:**  
+  `curl -s http://localhost:8080/feed/ | head -25`
+* **Canal global Atom 1.0:**  
+  `curl -s http://localhost:8080/feed/atom/ | head -15`
+* **Canal especializado por categoría (*Eventos*):**  
+  `curl -s http://localhost:8080/category/eventos/feed/ | grep '<title>'`  
+  *Salida:* Filtra exclusivamente las entradas de dicha categoría (*Hackathon de ciberseguridad*, *Charla contenedores en producción*, *Jornada de puertas abiertas*).
+* **Canal de comentarios del sitio:**  
+  `curl -s http://localhost:8080/comments/feed/ | grep -c '<item>'`  
+  *Salida:* Devuelve los comentarios moderados en el sistema (1 elemento).
+
+---
+
+### 6.3. Configuración Editorial y Validación del Canal
+
+1. **Ajuste de parámetros en `wp_options`:**  
+   Se aplicaron los límites de difusión sindicada a través de WP-CLI:
+   ```bash
+   ./wp option update posts_per_rss 5
+   ./wp option update rss_use_excerpt 1
+   ```
+2. **Auditoría de difusión mediante `curl`:**
+   * Recuento de elementos: `curl -s http://localhost:8080/feed/ | grep -c '<item>'` devuelve exactamente **5**.
+   * Ausencia de texto completo: `curl -s http://localhost:8080/feed/ | grep -c 'content:encoded'` devuelve **0**.
+3. **Justificación editorial:**  
+   Enviar únicamente el extracto (*excerpt*) reduce el consumo de ancho de banda del servidor e incentiva el tráfico web, obligando al lector o usuario del agregador RSS a visitar la URL original para consumir el cuerpo completo del artículo.
+4. **Validación formal:**  
+   El fichero generado (`exportaciones/feed.xml`) cumple con la sintaxis XML y la especificación del *W3C Feed Validation Service* (*«This is a valid RSS feed»*).
+
+---
+
+### 6.4. Integración como Productor y Consumidor de Canales
+
+1. **Rol de Productor (Difusión):**
+   * Se incluyó el acceso directo al feed general mediante el icono social oficial en el pie del sitio (`/feed/`).
+   * Se facilitó la suscripción temática en la categoría Eventos integrando el enlace relativo `/category/eventos/feed/`. El uso de rutas relativas asegura la operatividad sin discrepancias de host tanto en entornos locales (`localhost:8080`), en red de área local (`http://IP:8080`) o en entornos de nube como GitHub Codespaces.
+2. **Rol de Consumidor (Agregación):**
+   * Se publicó la página institucional **«Noticias del sector»** integrando dos bloques nativos de sindicación RSS:
+     * **Canal tecnológico externo:** `https://wordpress.org/news/feed/`, configurado a 5 noticias con fecha y extracto.
+     * **Canal cooperativo entre pares:** Feed sindicado de la instancia compañera en red de aula o puerto público de Codespaces.
+   * *Consideración de redes en contenedores:*  
+     Desde la perspectiva del contenedor `wordpress`, `localhost` hace referencia a sí mismo. Por ello, para consumir el feed del compañero o del propio host desde la máquina se utiliza la dirección de interfaz externa o el nombre del servicio de red correspondiente, garantizando la resolución DNS y el enrutamiento adecuado de las peticiones HTTP externas.
