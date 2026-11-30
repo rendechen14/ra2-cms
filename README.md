@@ -10,7 +10,7 @@ Trabajo correspondiente al **Resultado de Aprendizaje 2 (RA2)** del módulo *Imp
 
 El objetivo principal es sustituir el servidor web monolítico Apache (utilizado en RA1) por una arquitectura desacoplada de alto rendimiento y bajo consumo de recursos:
 * **`nginx` (imagen `nginx:stable`)**: Actúa como servidor web frontal en el puerto `8080`, sirviendo ficheros estáticos, aplicando directivas de seguridad (ocultación de versión, cabeceras defensivas y denegación de rutas críticas) y redirigiendo las peticiones dinámicas.
-* **`wordpress` (imagen `wordpress:7.1-php8.3-fpm`)**: Procesa exclusivamente el código PHP de WordPress a través del protocolo FastCGI (puerto interno 9000). Comparte el volumen `wp_data` con Nginx.
+* **`wordpress` (imagen `wordpress:7.1-php8.4-fpm`)**: Procesa exclusivamente el código PHP de WordPress a través del protocolo FastCGI (puerto interno 9000). Comparte el volumen `wp_data` con Nginx.
 * **`db` (imagen `mariadb:11`)**: Motor de base de datos relacional que almacena tablas, contenidos, configuraciones y usuarios del CMS en el volumen persistente `db_data`.
 
 Ambos servicios web (`nginx` y `wordpress`) comparten el volumen `wp_data` montado en `/var/www/html` para garantizar la coherencia en la lectura y ejecución de ficheros.
@@ -116,9 +116,17 @@ ra2-cms/
 ├── .gitignore              # Protección para no subir .env ni logs sensibles
 ├── docker-compose.yml      # Definición de servicios (nginx, wordpress, db), redes y volúmenes
 ├── config/
-│   └── uploads.ini         # Ajustes de PHP (upload_max_filesize = 64M, memory_limit = 256M)
+│   ├── uploads.ini         # Ajustes de PHP (upload_max_filesize = 64M, memory_limit = 256M)
+│   └── mu-plugins/
+│       └── iaw-feeds-lan.php # Permite al bloque RSS leer feeds de la red del aula (192.168.x.x)
 ├── nginx/
 │   └── default.conf        # Configuración comentada de Nginx (fastcgi, seguridad y try_files)
+├── scripts/
+│   ├── backup.sh           # Copia de seguridad (BD + wp-content)
+│   ├── restore.sh          # Restauración de una copia
+│   └── informe-accesos.sh  # Informe de accesos (awk + GoAccess) a partir de logs/access.log
+├── temas/iaw-hijo/theme.json # Estilos del tema hijo (copiado al volumen con docker compose cp)
+├── INFORME_RA3.md          # Informe de administración del gestor de contenidos (RA3)
 ├── docs/
 │   ├── personalizacion.md  # Justificación de tema, plugins y estructura de contenidos
 │   ├── seguridad.md        # Análisis antes/después y detalle de directivas de endurecimiento
@@ -163,3 +171,27 @@ Ejecuta el script desde la raíz del repositorio:
    ```
 * Solicita confirmación explícita escribiendo `SI` antes de sobrescribir.
 * Inyecta el volcado SQL en MariaDB y descomprime `wp-content` reasignando la propiedad al usuario `www-data:www-data`.
+
+---
+
+## 8. Actualizaciones controladas (RA3 · Práctica 5)
+
+Procedimiento: **1)** inventario → **2)** copia (`./scripts/backup.sh`) y `git status` limpio → **3)** rama `ra3-actualizacion` → **4)** una capa cada vez → **5)** verificar → **6)** fusionar o volver atrás.
+
+```bash
+./wp plugin update --all --dry-run && ./wp plugin update --all     # capa plugins
+# capa imagen: cambiar la etiqueta en docker-compose.yml (php8.3 -> php8.4)
+docker compose pull wordpress && docker compose up -d
+./wp core update --minor && ./wp core update-db && ./wp core verify-checksums   # capa núcleo
+```
+
+Volver atrás: `git restore docker-compose.yml && docker compose up -d` (imagen) y `./scripts/restore.sh AAAAMMDD-HHMMSS` (datos).
+
+> **Windows (Git Bash):** si una orden con rutas como `/datos/...` falla con `C:/Program Files/Git/...`, antepón `MSYS_NO_PATHCONV=1` (p. ej. `MSYS_NO_PATHCONV=1 ./scripts/backup.sh`).
+
+## 9. Informe de accesos (RA3 · Práctica 5)
+
+```bash
+./scripts/informe-accesos.sh
+```
+Muestra en la terminal peticiones totales, IP distintas, códigos de respuesta, URL más pedidas e intentos de acceso (`POST /wp-login.php`), y genera `informes/accesos_AAAAMMDD-HHMM.html` con GoAccess (contenedor de usar y tirar). La carpeta `informes/` está en `.gitignore`.

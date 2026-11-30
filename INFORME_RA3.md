@@ -1,4 +1,4 @@
-# INFORME DE PRÁCTICA RA3: Usuarios, Perfiles y Módulos en WordPress
+# INFORME DE PRÁCTICA RA3: Administración del Gestor de Contenidos (WordPress)
 
 **Módulo:** Implantación de Aplicaciones Web (IAW) · 2º ASIR  
 **Alumno:** Rende Chen Xu  
@@ -485,3 +485,203 @@ WordPress genera automáticamente canales sindicados granulares según el contex
      docker compose cp config/mu-plugins/iaw-feeds-lan.php wordpress:/var/www/html/wp-content/mu-plugins/
      ```
      Tras ello la página *Noticias del sector* muestra las 5 noticias de WordPress.org y las 5 entradas del canal de la red del aula.
+
+---
+
+## 7. Sección 7: Actualizaciones Controladas del Stack (Práctica 5)
+
+### 7.1. Procedimiento seguido
+
+1. **Inventario** de versiones (`docker compose images`, `php -v`, `./wp core version --extra`, `./wp core check-update`, `./wp plugin list`, `./wp theme list`).
+2. **Copia de seguridad del mismo día:** `./scripts/backup.sh` → `backups/db_20261130-224345.sql.gz` y `backups/wp-content_20261130-224345.tar.gz`.
+3. **Árbol de trabajo limpio y rama propia:** `git status` sin cambios y `git switch -c ra3-actualizacion`.
+4. **Una capa cada vez** (plugins → imagen → núcleo), comprobando cada una antes de pasar a la siguiente.
+5. **Verificación** del sitio completo.
+6. **Fusión** en `ra3-admin` (`git merge ra3-actualizacion`), al no detectarse fallos.
+
+### 7.2. Versiones antes y después
+
+| Capa | Componente | Versión antes | Versión después | Cómo se actualiza |
+|---|---|---|---|---|
+| Imagen | PHP (`wordpress:7.1-phpX-fpm`) | 8.3.35 | **8.4.28** | Etiqueta en `docker-compose.yml` + `docker compose pull` + `up -d` |
+| Imagen | WP-CLI (`wordpress:cli-phpX`) | cli-php8.3 | **cli-php8.4** | Etiqueta en `docker-compose.yml` |
+| Imagen | nginx (`nginx:stable`) | 1.30.5 | 1.30.5 | Sin cambios |
+| Imagen | MariaDB (`mariadb:11`) | 11.8.9 | 11.8.9 | Sin cambios |
+| Núcleo | WordPress | 7.1.4 | **7.1.5** | `./wp core update --minor` + `update-db` |
+| Plugin | Contact Form 7 | 6.2.5 *(instalada a propósito)* | **6.2.6** | `./wp plugin update --all` |
+| Plugin | Simple History | 5.36.0 | **5.37.0** | `./wp plugin update --all` |
+| Plugin | Cookie Notice | 3.1.21 | 3.1.21 | Ya actualizado |
+| Plugin | Flamingo | 2.6.4 | 2.6.4 | Ya actualizado |
+| Plugin | WordPress Importer | 0.9.7 | 0.9.7 | Ya actualizado |
+| Tema | Twenty Twenty-Five (padre) / IAW Hijo | 1.5 / 0.1.0 | 1.5 / 0.1.0 | Sin actualizaciones (`update: none`) |
+
+### 7.3. Capa 1: plugins
+
+Para practicar se instaló la versión anterior de Contact Form 7:
+```bash
+./wp plugin install contact-form-7 --version=6.2.5 --force
+./wp plugin list --name=contact-form-7 --fields=name,version,update_version   # 6.2.5 → update_version 6.2.6
+./wp plugin update --all --dry-run
+./wp plugin update --all
+```
+*Resultado:*
+```text
+name            old_version  new_version  status
+contact-form-7  6.2.5        6.2.6        Updated
+simple-history  5.36.0       5.37.0       Updated
+Success: Updated 2 of 2 plugins.
+```
+`--dry-run` permitió ver **antes** qué se iba a actualizar sin tocar nada. Durante la actualización WordPress activó el *modo de mantenimiento* (fichero `.maintenance`) y lo desactivó al terminar.
+
+### 7.4. Capa 2: la imagen (PHP 8.3 → 8.4)
+
+Se cambiaron en `docker-compose.yml` las etiquetas `wordpress:7.1-php8.3-fpm` → `wordpress:7.1-php8.4-fpm` y `wordpress:cli-php8.3` → `wordpress:cli-php8.4`:
+```bash
+docker compose pull wordpress && docker compose up -d
+docker compose exec wordpress php -v | head -1   # PHP 8.4.28 (cli)
+./wp core version                                 # 7.1.4  ← ¡la misma que antes!
+```
+**¿Por qué no cambia la versión de WordPress al cambiar de imagen?**  
+La imagen oficial trae una copia de WordPress en `/usr/src/wordpress`, pero su script de arranque (`docker-entrypoint.sh`) **solo la copia a `/var/www/html` si el volumen está vacío**, es decir, la primera vez. Nuestro volumen `wp_data` ya contiene una instalación (con plugins, temas, subidas y `wp-config.php`), así que el contenedor nuevo la respeta y no la sobrescribe. Al recrear el contenedor cambian el **intérprete PHP y sus extensiones** (lo que vive en la imagen), pero el **código de WordPress** vive en el volumen y hay que actualizarlo desde el propio WordPress (capa 3). Es lo que permite que los datos sobrevivan a cambios de imagen.
+
+### 7.5. Capa 3: el núcleo de WordPress
+
+```bash
+./wp core check-update        # 7.1.5  minor
+./wp core update --minor      # Success: WordPress updated successfully.
+./wp core update-db           # Success: WordPress database already at latest db version 61833.
+./wp core verify-checksums    # Success: WordPress installation verifies against checksums.
+```
+* `--minor` limita la actualización a versiones de mantenimiento/seguridad de la misma rama (7.1.x). La 7.2 (en *Release Candidate* según el feed de WordPress.org) se planificaría aparte, probándola antes.
+* `update-db` no tuvo que cambiar el esquema (misma revisión 61833): una versión menor no suele tocar la base de datos.
+* `verify-checksums` compara cada fichero del núcleo con las sumas MD5 oficiales de wordpress.org: **todo verifica**. Solo avisa de `wp-config-docker.php`, que es un fichero que añade la imagen Docker (plantilla de configuración), no una modificación maliciosa. Si apareciera un fichero del núcleo que «doesn't verify against checksum», en un servidor real sería indicio de intrusión.
+
+### 7.6. Verificación y fusión
+
+| Prueba | Resultado |
+|---|---|
+| Portada `/`, `/horario-del-ciclo/`, `/noticias-del-sector/`, `/wp-login.php` | `200 OK` |
+| Feed `/feed/` | `200 OK`, 5 elementos |
+| Formulario **Contacto** (CF7 6.2.6 con PHP 8.4) | `"status":"mail_sent"` y mensaje guardado en **Flamingo** (ID 128, «Verificación PHP 8.4») |
+| `logs/error.log` | Solo avisos `[notice]` de arranque de nginx; ningún error |
+
+Como todo funcionaba:
+```bash
+git commit -am "RA3: PHP 8.4 y actualizaciones"
+git switch ra3-admin && git merge ra3-actualizacion
+```
+**Plan de vuelta atrás** (no fue necesario): `git restore docker-compose.yml && docker compose up -d` devuelve la imagen a PHP 8.3 (la imagen se versiona en Git) y `./scripts/restore.sh 20261130-224345` devuelve datos, núcleo y plugins al estado anterior (los datos se versionan con la copia).
+
+---
+
+## 8. Sección 8: Informes de Acceso (Práctica 5)
+
+### 8.1. Formato del registro de nginx
+
+`docker compose exec nginx grep -A3 log_format /etc/nginx/nginx.conf`:
+```nginx
+log_format  main  '$remote_addr - $remote_user [$time_local] "$request" '
+                  '$status $body_bytes_sent "$http_referer" '
+                  '"$http_user_agent" "$http_x_forwarded_for"';
+```
+Línea real del log y su lectura:
+```text
+172.23.0.1 - - [30/Nov/2026:21:49:11 +0000] "POST /wp-login.php HTTP/1.1" 200 12649 "-" "Mozilla/5.0 (pareja)" "-"
+```
+| Campo | Valor | Significado |
+|---|---|---|
+| `$remote_addr` | `172.23.0.1` | IP que hace la petición (la pasarela de la red de Docker: Docker Desktop hace NAT y todas las peticiones llegan desde ella) |
+| `[$time_local]` | `[30/Nov/2026:21:49:11 +0000]` | Fecha y hora (el contenedor está en UTC) |
+| `"$request"` | `"POST /wp-login.php HTTP/1.1"` | Método, URL y protocolo |
+| `$status` | `200` | Código de respuesta: un POST a `wp-login.php` con **200 = intento fallido** (vuelve a mostrar el formulario); con **302 = acceso correcto** (redirige al panel) |
+| `$body_bytes_sent` | `12649` | Bytes enviados |
+| `"$http_referer"` | `"-"` | Página de origen (vacía) |
+| `"$http_user_agent"` | `"Mozilla/5.0 (pareja)"` | Navegador o programa |
+| `"$http_x_forwarded_for"` | `"-"` | IP real si hubiera un proxy delante |
+
+### 8.2. Tráfico generado
+
+```bash
+for i in $(seq 1 30); do curl -s -o /dev/null "http://localhost:8080/?p=$i"; done
+curl -s -o /dev/null http://localhost:8080/no-existe
+```
+Además, visitas desde la dirección de red del equipo (`http://192.168.1.149:8080/…`, como haría la pareja en el aula) y **tres intentos de acceso con contraseña incorrecta** para el usuario `coord.web`.
+
+### 8.3. Script `scripts/informe-accesos.sh`
+
+Copiado del material del profesorado, con un único añadido para que funcione también en Windows con Git Bash (`MSYS_NO_PATHCONV=1` y la ruta del repositorio en formato `C:/…` para los volúmenes de `docker run`). Resultado:
+
+```text
+== Resumen de logs/access.log ==
+Peticiones totales:      496
+Direcciones IP distintas: 1
+
+-- Códigos de respuesta --
+    370 200
+     53 404
+     50 304
+     11 302
+     11 301
+      1 499
+
+-- 10 URL más pedidas --
+     45 /wp-admin/admin-ajax.php
+     37 /horario-del-ciclo/
+     28 /
+     11 /wp-login.php
+     10 /feed/
+     10 /contacto/
+      9 /noticias-del-sector/
+      8 /sobre-el-proyecto/
+      6 /wp-content/plugins/cookie-notice/js/front.min.js?ver=3.1.19
+      6 /wp-content/plugins/cookie-notice/css/front.min.css?ver=3.1.19
+
+-- Intentos de acceso al panel (POST /wp-login.php) --
+7
+
+-- IP con más intentos de acceso --
+      7 172.23.0.1
+
+-> Generando informe HTML con GoAccess...
+OK. Abre informes/accesos_20261130-2249.html en el navegador.
+```
+
+**Análisis:**
+* **Accesos al panel:** de los 7 `POST /wp-login.php`, **3 son correctos (302)** —los inicios de sesión del administrador en días anteriores— y **4 fallidos (200)**: uno del 17/11 y los **3 intentos de hoy** a las 21:49 en apenas un segundo, todos con el mismo *user agent*. Tres fallos seguidos en un segundo es un patrón típico de prueba de contraseñas (en un caso real, de un ataque de fuerza bruta).
+* **Errores 404:** 53. La mayoría (28) son de `/horario-del-ciclo/` el 25/11, **antes** del commit «nginx: redirección amigable para horario del ciclo»; desde entonces responde 200. El resto son las entradas `/?p=N` que no existen (IDs borrados o de otros tipos) y `/no-existe`.
+* **`admin-ajax.php`** es la URL más pedida: son las peticiones periódicas (*heartbeat*) del panel de WordPress mientras está abierto.
+* **Una sola IP:** con Docker Desktop todas las peticiones (incluidas las hechas a la IP de red del equipo) llegan a nginx desde la pasarela `172.23.0.1`. En un servidor Linux con la pareja conectándose desde otro equipo aparecería su IP real (`192.168.x.x`); detrás de un proxy habría que mirar el campo `$http_x_forwarded_for`.
+* **Informe HTML (GoAccess):** `informes/accesos_20261130-2249.html` (≈1,9 MB) con 496 peticiones, gráficos de visitantes por día, URL, códigos de estado, sistemas operativos y navegadores. Se abre con doble clic. `informes/` está en `.gitignore`.
+
+### 8.4. El otro registro: Simple History
+
+`Escritorio → Historial` (o `./wp simple-history list`):
+
+| Filtro | Evento registrado |
+|---|---|
+| **Inicios de sesión** | «Ha fallado el acceso con el usuario **«coord.web»** (contraseña incorrecta)» ×3, iniciador *Usuario web anónimo*, 30/11/2026 22:49 |
+| **Plugins** | «Plugin «Contact Form 7» **degradado** a la versión 6.2.5 desde la 6.2.6» |
+| **Plugins** | «Actualizado el plugin «Contact Form 7» a la versión **6.2.6 desde la versión 6.2.5**» |
+| **Plugins** | «Actualizado el plugin «Simple History» a la versión 5.37.0 desde la versión 5.36.0» |
+| **Núcleo** | «Actualización de WordPress **a 7.1.5 desde 7.1.4**» (iniciador: WP-CLI) |
+
+### 8.5. Comparación: nginx frente a Simple History
+
+| | Log de nginx (`logs/access.log`) | Simple History |
+|---|---|---|
+| **Qué registra** | **Qué IP pidió qué URL**, cuándo, con qué resultado (código) y con qué programa | **Qué usuario de WordPress hizo qué** dentro del CMS y qué cambió |
+| **Intento de acceso fallido** | `POST /wp-login.php` con `200`: sabe la IP pero **no** el usuario que se intentó | «Ha fallado el acceso con el usuario coord.web (contraseña incorrecta)»: sabe el usuario y el motivo, pero no ve bien la IP real tras el proxy |
+| **Actualización de un plugin** | Invisible (se hizo por WP-CLI, sin petición HTTP) | Plugin, versión antigua y nueva, y quién lo hizo (WP-CLI) |
+| **Visitas, 404, recursos estáticos** | Todo, incluidas peticiones que no llegan a PHP | Nada |
+| **Dónde vive** | Fichero de texto fuera de WordPress (sobrevive aunque el CMS esté comprometido) | Tabla de la base de datos de WordPress |
+
+**Conclusión:** son complementarios. nginx da la visión de **red/servidor** (tráfico, errores, patrones de ataque por IP) y Simple History la visión **de aplicación** (identidad del usuario y cambios en el contenido y la configuración). Un informe de accesos completo cruza los dos: por la hora (21:49:11–12) se ve que los 3 `POST` con 200 del log de nginx son los 3 fallos de `coord.web` de Simple History.
+
+---
+
+## 9. Cierre del Bloque RA3
+
+* **Commits del bloque en `ra3-admin`:** WP-CLI/usuarios/módulos → scripts de copia y restauración → importación/exportación → plantillas y sindicación → PHP 8.4 y actualizaciones → informe de administración.
+* **No se versionan** (están en `.gitignore`): `backups/`, `exportaciones/`, `logs/`, `informes/` y `.env`, porque contienen datos personales, hashes de contraseñas o credenciales.
+* **Pull request:** de `ra3-admin` hacia `main`, titulada «RA3 · Administración del gestor de contenidos», con enlace a este `INFORME_RA3.md`.
+* El stack queda en marcha (`docker compose ps`) para la revisión.
