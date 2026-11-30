@@ -304,7 +304,9 @@ En la administración de plataformas web y sistemas de gestión de contenidos (C
    ./wp import /datos/entrada_pareja.xml --authors=create
    ```
    *Verificación final:*
-   Al ejecutar `./wp post list --category=practicas --fields=ID,post_title,post_author,post_date`, el CMS muestra tanto la entrada propia redactada por `iaw_admin` / `rchen` como la entrada incorporada de la pareja (*«Visión de formatos y exportaciones en entornos CMS»*) asociada a su propio usuario (`pareja.asir`). Esto valida la interoperabilidad del protocolo de importación WXR, que integra contenidos de autores externos sin solapar claves primarias ni corromper la taxonomía local.
+   * *Incidencia detectada:* la entrada importada (ID 115) quedó en estado `future` (programada) porque el WXR de la pareja traía su fecha y estado originales. Se publicó con `./wp post update 115 --post_status=publish` para que apareciera en el sitio y en el feed.
+
+   Al ejecutar `./wp post list --category=practicas --fields=ID,post_title,post_author,post_status`, el CMS muestra tanto la entrada propia redactada por `iaw_admin` / `rchen` como la entrada incorporada de la pareja (*«Visión de formatos y exportaciones en entornos CMS»*) asociada a su propio usuario (`pareja.asir`). Esto valida la interoperabilidad del protocolo de importación WXR, que integra contenidos de autores externos sin solapar claves primarias ni corromper la taxonomía local.
 
 ---
 
@@ -470,10 +472,16 @@ WordPress genera automáticamente canales sindicados granulares según el contex
 
 1. **Rol de Productor (Difusión):**
    * Se incluyó el acceso directo al feed general mediante el icono social oficial en el pie del sitio (`/feed/`).
-   * Se facilitó la suscripción temática en la categoría Eventos integrando el enlace relativo `/category/eventos/feed/`. El uso de rutas relativas asegura la operatividad sin discrepancias de host tanto en entornos locales (`localhost:8080`), en red de área local (`http://IP:8080`) o en entornos de nube como GitHub Codespaces.
+   * Se facilitó la suscripción temática a Eventos con el enlace relativo `/category/eventos/feed/`, añadido en dos sitios: en el menú (submenú *Ciclo ASIR → «Suscríbete a los eventos»*) y en la descripción de la categoría Eventos, que se muestra en su página de archivo. El uso de rutas relativas asegura la operatividad sin discrepancias de host tanto en entornos locales (`localhost:8080`), en red de área local (`http://IP:8080`) o en entornos de nube como GitHub Codespaces.
 2. **Rol de Consumidor (Agregación):**
    * Se publicó la página institucional **«Noticias del sector»** integrando dos bloques nativos de sindicación RSS:
      * **Canal tecnológico externo:** `https://wordpress.org/news/feed/`, configurado a 5 noticias con fecha y extracto.
-     * **Canal cooperativo entre pares:** Feed sindicado de la instancia compañera en red de aula o puerto público de Codespaces.
+     * **Canal cooperativo entre pares:** `http://192.168.1.149:8080/feed/` (dirección del equipo en la red del aula, obtenida con `hostname -I` / `ipconfig`). Se comprobó antes desde el contenedor: `docker compose exec wordpress curl -sI http://192.168.1.149:8080/feed/` → `HTTP/1.1 200 OK`. *(Si la pareja usa otra IP, basta con cambiar la URL del bloque.)*
    * *Consideración de redes en contenedores:*  
-     Desde la perspectiva del contenedor `wordpress`, `localhost` hace referencia a sí mismo. Por ello, para consumir el feed del compañero o del propio host desde la máquina se utiliza la dirección de interfaz externa o el nombre del servicio de red correspondiente, garantizando la resolución DNS y el enrutamiento adecuado de las peticiones HTTP externas.
+     En un primer intento el bloque usaba `http://localhost:8080/feed/` y no mostraba nada: desde el contenedor `wordpress`, `localhost` es el propio contenedor (PHP-FPM, puerto 9000), no el nginx del equipo. Hay que usar la IP del equipo en la red.
+   * *Segunda incidencia: protección SSRF de WordPress.*  
+     Con la IP privada el bloque mostraba «Error de RSS: No se ha facilitado una URL válida». WordPress descarga los feeds con `wp_safe_remote_get()`, que **rechaza las IP privadas** (10.x, 172.16-31.x, 192.168.x) para evitar ataques SSRF (que alguien use el servidor para sondear la red interna). Se solucionó con un *mu-plugin* versionado en `config/mu-plugins/iaw-feeds-lan.php` que añade el filtro `http_request_host_is_external` solo para `192.168.0.0/16`, copiado al volumen con:
+     ```bash
+     docker compose cp config/mu-plugins/iaw-feeds-lan.php wordpress:/var/www/html/wp-content/mu-plugins/
+     ```
+     Tras ello la página *Noticias del sector* muestra las 5 noticias de WordPress.org y las 5 entradas del canal de la red del aula.
