@@ -374,6 +374,7 @@ En los temas modernos basados en bloques (*Full Site Editing* o FSE), la separac
    Se modificó el pie común para reflejar la identidad académica del ciclo:
    * Texto institucional: `Ciclo ASIR · Implantación de Aplicaciones Web (2026)`.
    * Bloque de iconos sociales con el icono oficial de sindicación enlazando al canal nativo `/feed/`.
+   * *Incidencia:* el bloque de iconos sociales antepone `https://` a las rutas relativas y el icono enlazaba a `https:///feed/` (roto). Se corrigió en el mu-plugin `config/mu-plugins/iaw-feeds-lan.php` con un filtro `render_block_core/social-link` que deja el enlace como `/feed/`.
    * *Alcance observado:* Al tratarse de una parte de plantilla (`wp_template_part`), la modificación se propaga automáticamente a todas las plantillas del sitio (`index`, `single`, `page`, etc.).
 
 ---
