@@ -121,10 +121,11 @@ ra2-cms/
 │       └── iaw-feeds-lan.php # Permite al bloque RSS leer feeds de la red del aula (192.168.x.x)
 ├── nginx/
 │   └── default.conf        # Configuración comentada de Nginx (fastcgi, seguridad y try_files)
+├── wp / wp.ps1             # Atajo de WP-CLI (bash / PowerShell)
 ├── scripts/
-│   ├── backup.sh           # Copia de seguridad (BD + wp-content)
-│   ├── restore.sh          # Restauración de una copia
-│   └── informe-accesos.sh  # Informe de accesos (awk + GoAccess) a partir de logs/access.log
+│   ├── backup.sh / backup.ps1                     # Copia de seguridad (BD + wp-content)
+│   ├── restore.sh / restore.ps1                   # Restauración de una copia
+│   └── informe-accesos.sh / informe-accesos.ps1   # Informe de accesos (resumen + GoAccess)
 ├── temas/iaw-hijo/theme.json # Estilos del tema hijo (copiado al volumen con docker compose cp)
 ├── INFORME_RA3.md          # Informe de administración del gestor de contenidos (RA3)
 ├── docs/
@@ -195,3 +196,27 @@ Volver atrás: `git restore docker-compose.yml && docker compose up -d` (imagen)
 ./scripts/informe-accesos.sh
 ```
 Muestra en la terminal peticiones totales, IP distintas, códigos de respuesta, URL más pedidas e intentos de acceso (`POST /wp-login.php`), y genera `informes/accesos_AAAAMMDD-HHMM.html` con GoAccess (contenedor de usar y tirar). La carpeta `informes/` está en `.gitignore`.
+
+## 10. Uso desde PowerShell (Windows)
+
+Todas las órdenes del RA3 tienen equivalente en PowerShell 5.1:
+
+| bash | PowerShell |
+|---|---|
+| `./wp ...` | `.\wp.ps1 ...` |
+| `./scripts/backup.sh` | `.\scripts\backup.ps1` |
+| `./scripts/restore.sh [FECHA]` | `.\scripts\restore.ps1 [FECHA]` |
+| `./scripts/informe-accesos.sh` | `.\scripts\informe-accesos.ps1` |
+| `curl -s URL` | `curl.exe -s URL` (en PowerShell 5.1 `curl` es un alias de `Invoke-WebRequest`) |
+| `grep -c TEXTO fichero` | `(Select-String -Path fichero -Pattern TEXTO -SimpleMatch).Count` |
+| `head -5` / `tail -5` | `Select-Object -First 5` / `Get-Content fichero -Tail 5` |
+| `orden > fichero.xml` | `orden \| Out-File -Encoding utf8 fichero.xml` (`>` guarda en UTF-16) |
+| `python3 -m json.tool` | `Invoke-RestMethod URL` o `Get-Content f.json -Raw \| ConvertFrom-Json` |
+
+Antes de empezar, en cada ventana nueva:
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass                 # permite ejecutar los .ps1 solo en esta ventana
+[Console]::OutputEncoding = [Text.Encoding]::UTF8         # tildes correctas
+```
+`wp.ps1` vuelve a unir las comas, así que `.\wp.ps1 post list --fields=ID,post_title` funciona igual que en bash.
+Los scripts `backup.ps1` y `restore.ps1` comprimen y descomprimen **dentro** de los contenedores y copian con `docker compose cp`, porque PowerShell 5.1 estropea los datos binarios que pasan por `|` o `>`.
