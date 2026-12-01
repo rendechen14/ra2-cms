@@ -10,7 +10,7 @@ Trabajo correspondiente al **Resultado de Aprendizaje 2 (RA2)** del módulo *Imp
 
 El objetivo principal es sustituir el servidor web monolítico Apache (utilizado en RA1) por una arquitectura desacoplada de alto rendimiento y bajo consumo de recursos:
 * **`nginx` (imagen `nginx:stable`)**: Actúa como servidor web frontal en el puerto `8080`, sirviendo ficheros estáticos, aplicando directivas de seguridad (ocultación de versión, cabeceras defensivas y denegación de rutas críticas) y redirigiendo las peticiones dinámicas.
-* **`wordpress` (imagen `wordpress:7.1-php8.3-fpm`)**: Procesa exclusivamente el código PHP de WordPress a través del protocolo FastCGI (puerto interno 9000). Comparte el volumen `wp_data` con Nginx.
+* **`wordpress` (imagen `wordpress:7.1-php8.4-fpm`)**: Procesa exclusivamente el código PHP de WordPress a través del protocolo FastCGI (puerto interno 9000). Comparte el volumen `wp_data` con Nginx.
 * **`db` (imagen `mariadb:11`)**: Motor de base de datos relacional que almacena tablas, contenidos, configuraciones y usuarios del CMS en el volumen persistente `db_data`.
 
 Ambos servicios web (`nginx` y `wordpress`) comparten el volumen `wp_data` montado en `/var/www/html` para garantizar la coherencia en la lectura y ejecución de ficheros.
@@ -116,9 +116,18 @@ ra2-cms/
 ├── .gitignore              # Protección para no subir .env ni logs sensibles
 ├── docker-compose.yml      # Definición de servicios (nginx, wordpress, db), redes y volúmenes
 ├── config/
-│   └── uploads.ini         # Ajustes de PHP (upload_max_filesize = 64M, memory_limit = 256M)
+│   ├── uploads.ini         # Ajustes de PHP (upload_max_filesize = 64M, memory_limit = 256M)
+│   └── mu-plugins/
+│       └── iaw-feeds-lan.php # Permite al bloque RSS leer feeds de la red del aula (192.168.x.x)
 ├── nginx/
 │   └── default.conf        # Configuración comentada de Nginx (fastcgi, seguridad y try_files)
+├── wp / wp.ps1             # Atajo de WP-CLI (bash / PowerShell)
+├── scripts/
+│   ├── backup.sh / backup.ps1                     # Copia de seguridad (BD + wp-content)
+│   ├── restore.sh / restore.ps1                   # Restauración de una copia
+│   └── informe-accesos.sh / informe-accesos.ps1   # Informe de accesos (resumen + GoAccess)
+├── temas/iaw-hijo/theme.json # Estilos del tema hijo (copiado al volumen con docker compose cp)
+├── INFORME_RA3.md          # Informe de administración del gestor de contenidos (RA3)
 ├── docs/
 │   ├── personalizacion.md  # Justificación de tema, plugins y estructura de contenidos
 │   ├── seguridad.md        # Análisis antes/después y detalle de directivas de endurecimiento
@@ -134,3 +143,80 @@ Para consultar los informes detallados elaborados durante las sesiones evaluable
 * [Documento de Personalización del Gestor](docs/personalizacion.md)
 * [Documento de Medidas de Seguridad y Endurecimiento](docs/seguridad.md)
 * [Documento de Pruebas de Funcionamiento y Rendimiento](docs/pruebas.md)
+
+
+---
+
+## 7. Copias de Seguridad y Restauración (RA3 · Práctica 2)
+
+El proyecto cuenta con scripts automatizados en la carpeta `scripts/` para garantizar la persistencia y recuperación ante desastres:
+
+### Realizar una copia de seguridad:
+Ejecuta el script desde la raíz del repositorio:
+```bash
+./scripts/backup.sh
+```
+* Genera dos ficheros comprimidos con marca de tiempo en la carpeta `backups/`:
+  - `db_AAAAMMDD-HHMMSS.sql.gz`: Volcado SQL íntegro de la base de datos MariaDB.
+  - `wp-content_AAAAMMDD-HHMMSS.tar.gz`: Archivo comprimido con temas, plugins y ficheros multimedia.
+* Aplica una política de rotación automática conservando las últimas 7 copias y eliminando las más antiguas.
+
+### Restaurar una copia de seguridad:
+1. Para listar todas las copias disponibles:
+   ```bash
+   ./scripts/restore.sh
+   ```
+2. Para restaurar una copia específica pasando su identificador temporal:
+   ```bash
+   ./scripts/restore.sh AAAAMMDD-HHMMSS
+   ```
+* Solicita confirmación explícita escribiendo `SI` antes de sobrescribir.
+* Inyecta el volcado SQL en MariaDB y descomprime `wp-content` reasignando la propiedad al usuario `www-data:www-data`.
+
+---
+
+## 8. Actualizaciones controladas (RA3 · Práctica 5)
+
+Procedimiento: **1)** inventario → **2)** copia (`./scripts/backup.sh`) y `git status` limpio → **3)** rama `ra3-actualizacion` → **4)** una capa cada vez → **5)** verificar → **6)** fusionar o volver atrás.
+
+```bash
+./wp plugin update --all --dry-run && ./wp plugin update --all     # capa plugins
+# capa imagen: cambiar la etiqueta en docker-compose.yml (php8.3 -> php8.4)
+docker compose pull wordpress && docker compose up -d
+./wp core update --minor && ./wp core update-db && ./wp core verify-checksums   # capa núcleo
+```
+
+Volver atrás: `git restore docker-compose.yml && docker compose up -d` (imagen) y `./scripts/restore.sh AAAAMMDD-HHMMSS` (datos).
+
+> **Windows (Git Bash):** si una orden con rutas como `/datos/...` falla con `C:/Program Files/Git/...`, antepón `MSYS_NO_PATHCONV=1` (p. ej. `MSYS_NO_PATHCONV=1 ./scripts/backup.sh`).
+
+## 9. Informe de accesos (RA3 · Práctica 5)
+
+```bash
+./scripts/informe-accesos.sh
+```
+Muestra en la terminal peticiones totales, IP distintas, códigos de respuesta, URL más pedidas e intentos de acceso (`POST /wp-login.php`), y genera `informes/accesos_AAAAMMDD-HHMM.html` con GoAccess (contenedor de usar y tirar). La carpeta `informes/` está en `.gitignore`.
+
+## 10. Uso desde PowerShell (Windows)
+
+Todas las órdenes del RA3 tienen equivalente en PowerShell 5.1:
+
+| bash | PowerShell |
+|---|---|
+| `./wp ...` | `.\wp.ps1 ...` |
+| `./scripts/backup.sh` | `.\scripts\backup.ps1` |
+| `./scripts/restore.sh [FECHA]` | `.\scripts\restore.ps1 [FECHA]` |
+| `./scripts/informe-accesos.sh` | `.\scripts\informe-accesos.ps1` |
+| `curl -s URL` | `curl.exe -s URL` (en PowerShell 5.1 `curl` es un alias de `Invoke-WebRequest`) |
+| `grep -c TEXTO fichero` | `(Select-String -Path fichero -Pattern TEXTO -SimpleMatch).Count` |
+| `head -5` / `tail -5` | `Select-Object -First 5` / `Get-Content fichero -Tail 5` |
+| `orden > fichero.xml` | `orden \| Out-File -Encoding utf8 fichero.xml` (`>` guarda en UTF-16) |
+| `python3 -m json.tool` | `Invoke-RestMethod URL` o `Get-Content f.json -Raw \| ConvertFrom-Json` |
+
+Antes de empezar, en cada ventana nueva:
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass                 # permite ejecutar los .ps1 solo en esta ventana
+[Console]::OutputEncoding = [Text.Encoding]::UTF8         # tildes correctas
+```
+`wp.ps1` vuelve a unir las comas, así que `.\wp.ps1 post list --fields=ID,post_title` funciona igual que en bash.
+Los scripts `backup.ps1` y `restore.ps1` comprimen y descomprimen **dentro** de los contenedores y copian con `docker compose cp`, porque PowerShell 5.1 estropea los datos binarios que pasan por `|` o `>`.
